@@ -172,12 +172,18 @@ export const AttributeGroupData: FunctionComponent<{
               });
           },
           (err) => {
-            if (isUnauthorized(err)) {
+            const unauthorized = isUnauthorized(err);
+            if (unauthorized) {
               unauthorizedClients.current.add(client);
             }
             setValues((current) => {
               const updated = [...current];
               chunk.forEach((identifier, j) => {
+                const shown = updated[offset + j];
+                // one failed poll covers a whole chunk: keep values already
+                // on screen, unless the client has lost access to them
+                if (!unauthorized && shown && !("error" in shown)) return;
+
                 updated[offset + j] = {
                   attributeKey: attribute_key.name,
                   identifier,
