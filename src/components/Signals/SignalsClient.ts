@@ -8,6 +8,27 @@ import {
 import type { OAuthResult, SignalsInstall } from "../../ts/types";
 import { version } from "../../../package.json";
 
+// TODO: delete once @snowplow/signals-core ships getBatchGroupAttributes
+// (snowplow-incubator/snowplow-signals-typescript-sdk). The duplicate
+// declaration then fails typecheck, which is the reminder to remove this.
+declare module "@snowplow/signals-core" {
+  export type GetBatchGroupAttributesRequest = {
+    name: string;
+    version: number;
+    attributes: [string, ...string[]];
+    attribute_key: string;
+    /** at most 100 per request */
+    identifiers: [string, ...string[]];
+  };
+
+  interface SignalsCore {
+    /** one value per identifier for each attribute, in request order */
+    getBatchGroupAttributes(
+      request: GetBatchGroupAttributesRequest,
+    ): Promise<Record<string, unknown[]>>;
+  }
+}
+
 //@ts-ignore: intentional override of private field
 export class SignalsClient extends SignalsCore {
   private override accessToken: string | undefined;
