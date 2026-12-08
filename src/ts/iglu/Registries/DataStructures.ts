@@ -7,6 +7,31 @@ const INSIGHTS_API_ENDPOINT = "https://console.snowplowanalytics.com/";
 
 const REQUEST_TIMEOUT_MS = 5000;
 
+/**
+ * How many org catalogues may download and parse at once, across every walk.
+ * Each walk parses the org's whole DEV catalogue on the panel's thread, so
+ * walking every org of a multi-org login together froze the panel.
+ */
+export const MAX_CONCURRENT_WALKS = 2;
+
+let activeWalks = 0;
+const queuedWalks: (() => void)[] = [];
+
+const acquireWalkSlot = (): Promise<void> => {
+  if (activeWalks < MAX_CONCURRENT_WALKS) {
+    activeWalks++;
+    return Promise.resolve();
+  }
+  return new Promise((start) => queuedWalks.push(start));
+};
+
+const releaseWalkSlot = () => {
+  // hand the slot straight to the next walk, so no new caller can take it first
+  const next = queuedWalks.shift();
+  if (next) next();
+  else activeWalks--;
+};
+
 type InsightsAuthResponse = {
   accessToken: string;
 };
@@ -232,6 +257,12 @@ export class DataStructuresRegistry extends Registry {
   }
 
   _walk() {
+    return acquireWalkSlot()
+      .then(() => this.fetchCatalog())
+      .finally(releaseWalkSlot);
+  }
+
+  private fetchCatalog() {
     return this.fetch(
       "api/msc/v1/organizations/data-structures/v1/schemas/versions?env=DEV",
     )
