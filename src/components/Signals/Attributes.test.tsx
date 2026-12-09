@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, jest, test } from "@jest/globals";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/preact";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/preact";
 import {
   SignalsAPIError,
   type GetBatchGroupAttributesRequest,
@@ -44,10 +51,11 @@ const groupData = (
   identifiers: Record<string, Set<string>>,
   unauthorized: Set<SignalsClient>,
   refresh = 0,
+  groups = [group],
 ) => (
   <AttributeGroupData
     client={client as unknown as SignalsClient}
-    groups={[group]}
+    groups={groups}
     identifiers={identifiers}
     sourceFilter="All"
     includeInstance={false}
@@ -271,5 +279,38 @@ describe("AttributeGroupData", () => {
 
     expect(screen.queryByText("/stale")).toBeNull();
     expect(screen.getByText("/fresh")).toBeDefined();
+  });
+
+  test("drops values of the previous version when a read for another version fails", async () => {
+    const client = makeClient(() =>
+      Promise.reject(new SignalsAPIError(404, '{"error":"not found"}')),
+    );
+    client.getBatchGroupAttributes.mockImplementationOnce(() =>
+      Promise.resolve({
+        domain_userid: ["a"],
+        page_views: [3],
+        last_page: ["/from-v2"],
+      }),
+    );
+    const v1 = { ...group, version: 1 } as AttributeGroup;
+
+    const { container } = render(
+      groupData(client, { domain_userid: new Set(["a"]) }, new Set(), 0, [
+        v1,
+        group,
+      ]),
+    );
+
+    await screen.findByText("/from-v2");
+
+    const select = container.querySelector("select")!;
+    select.value = "1";
+    fireEvent.change(select);
+
+    await screen.findByText("404: not found");
+    expect(client.getBatchGroupAttributes).toHaveBeenLastCalledWith(
+      expect.objectContaining({ version: 1 }),
+    );
+    expect(screen.queryByText("/from-v2")).toBeNull();
   });
 });

@@ -97,6 +97,10 @@ export const AttributeGroupData: FunctionComponent<{
     )[]
   >(cache.get(cacheKey) ?? []);
 
+  // the group version each row's values were read for: the version can change
+  // under rows already on screen, and those must not pass for the new version
+  const readVersions = useRef<number[]>(values.map(() => version));
+
   useEffect(() => {
     if (values.length) {
       cache.set(cacheKey, values);
@@ -162,6 +166,10 @@ export const AttributeGroupData: FunctionComponent<{
               };
             });
 
+            rows.forEach((row, j) => {
+              if (row) readVersions.current[offset + j] = version;
+            });
+
             if (rows.some(Boolean))
               setValues((current) => {
                 const updated = [...current];
@@ -176,13 +184,22 @@ export const AttributeGroupData: FunctionComponent<{
             if (unauthorized) {
               unauthorizedClients.current.add(client);
             }
+            // a newer read has taken over, possibly for another version
+            if (cancelled) return;
+
             setValues((current) => {
               const updated = [...current];
               chunk.forEach((identifier, j) => {
                 const shown = updated[offset + j];
                 // one failed poll covers a whole chunk: keep values already
-                // on screen, unless the client has lost access to them
-                if (!unauthorized && shown && !("error" in shown)) return;
+                // on screen for this version, unless the client lost access
+                if (
+                  !unauthorized &&
+                  shown &&
+                  !("error" in shown) &&
+                  readVersions.current[offset + j] === version
+                )
+                  return;
 
                 updated[offset + j] = {
                   attributeKey: attribute_key.name,
