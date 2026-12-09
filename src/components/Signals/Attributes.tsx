@@ -97,10 +97,6 @@ export const AttributeGroupData: FunctionComponent<{
     )[]
   >(cache.get(cacheKey) ?? []);
 
-  // the group version each row's values were read for: the version can change
-  // under rows already on screen, and those must not pass for the new version
-  const readVersions = useRef<number[]>(values.map(() => version));
-
   useEffect(() => {
     if (values.length) {
       cache.set(cacheKey, values);
@@ -125,11 +121,7 @@ export const AttributeGroupData: FunctionComponent<{
       .concat(...attributes, ...(fields ?? []))
       .map(({ name }) => name);
 
-    /**
-     * Reads one chunk of identifiers in a single request. The response holds,
-     * per attribute, one value per identifier in request order; rows are
-     * written back at their position in `ids` (`offset + j`).
-     */
+    /** reads a chunk of identifiers at once; values come back in their order */
     const fetchChunk = (chunk: string[], offset: number) =>
       client
         .getBatchGroupAttributes({
@@ -142,65 +134,40 @@ export const AttributeGroupData: FunctionComponent<{
         .then(
           (batchValues) => {
             if (cancelled) return;
-
-            const rows = chunk.map((identifier, j) => {
-              const attributeValues: Record<string, unknown> = {};
-              for (const [prop, perIdentifier] of Object.entries(batchValues)) {
-                attributeValues[prop] = Array.isArray(perIdentifier)
-                  ? perIdentifier[j]
-                  : undefined;
-              }
-
-              // as before: rows with no data keep whatever they last showed
-              if (
-                !Object.entries(attributeValues).some(
-                  ([prop, val]) => val != null && prop != attribute_key.name,
-                )
-              )
-                return undefined;
-
-              return {
-                attributeKey: attribute_key.name,
-                identifier,
-                ...attributeValues,
-              };
-            });
-
-            rows.forEach((row, j) => {
-              if (row) readVersions.current[offset + j] = version;
-            });
-
-            if (rows.some(Boolean))
-              setValues((current) => {
-                const updated = [...current];
-                rows.forEach((row, j) => {
-                  if (row) updated[offset + j] = row;
-                });
-                return updated;
+            setValues((current) => {
+              const updated = [...current];
+              let changed = false;
+              chunk.forEach((identifier, j) => {
+                const attributeValues = Object.fromEntries(
+                  Object.entries(batchValues).map(([prop, perIdentifier]) => [
+                    prop,
+                    perIdentifier[j],
+                  ]),
+                );
+                // as before, a row with no values keeps what it showed
+                if (
+                  Object.entries(attributeValues).some(
+                    ([prop, val]) => val != null && prop != attribute_key.name,
+                  )
+                ) {
+                  updated[offset + j] = {
+                    attributeKey: attribute_key.name,
+                    identifier,
+                    ...attributeValues,
+                  };
+                  changed = true;
+                }
               });
+              return changed ? updated : current;
+            });
           },
           (err) => {
-            const unauthorized = isUnauthorized(err);
-            if (unauthorized) {
+            if (isUnauthorized(err)) {
               unauthorizedClients.current.add(client);
             }
-            // a newer read has taken over, possibly for another version
-            if (cancelled) return;
-
             setValues((current) => {
               const updated = [...current];
               chunk.forEach((identifier, j) => {
-                const shown = updated[offset + j];
-                // one failed poll covers a whole chunk: keep values already
-                // on screen for this version, unless the client lost access
-                if (
-                  !unauthorized &&
-                  shown &&
-                  !("error" in shown) &&
-                  readVersions.current[offset + j] === version
-                )
-                  return;
-
                 updated[offset + j] = {
                   attributeKey: attribute_key.name,
                   identifier,
