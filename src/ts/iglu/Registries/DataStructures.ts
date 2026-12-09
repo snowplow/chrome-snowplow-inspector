@@ -15,7 +15,7 @@ const REQUEST_TIMEOUT_MS = 5000;
 export const MAX_CONCURRENT_WALKS = 2;
 
 /** longest a walk may hold its slot, from auth to the parsed catalogue */
-export const WALK_TIMEOUT_MS = 30000;
+export const WALK_TIMEOUT_MS = 15000;
 
 let activeWalks = 0;
 const queuedWalks: (() => void)[] = [];
