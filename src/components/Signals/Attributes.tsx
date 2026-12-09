@@ -165,6 +165,7 @@ export const AttributeGroupData: FunctionComponent<{
             if (isUnauthorized(err)) {
               unauthorizedClients.current.add(client);
             }
+            if (cancelled) return;
             setValues((current) => {
               const updated = [...current];
               chunk.forEach((identifier, j) => {
