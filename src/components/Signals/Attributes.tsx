@@ -27,6 +27,9 @@ import type { MutableRefObject } from "preact/compat";
 
 type SourceFilter = "All" | "Stream" | "Batch" | "External";
 
+/** the most identifiers `get-online-attributes` accepts in one request */
+export const MAX_IDENTIFIERS_PER_READ = 100;
+
 const cache = new Map<
   string,
   (
@@ -39,7 +42,7 @@ const cache = new Map<
   )[]
 >();
 
-const AttributeGroupData: FunctionComponent<{
+export const AttributeGroupData: FunctionComponent<{
   client: SignalsClient;
   eventCount?: number;
   filter?: string | RegExp;
@@ -118,72 +121,77 @@ const AttributeGroupData: FunctionComponent<{
       .concat(...attributes, ...(fields ?? []))
       .map(({ name }) => name);
 
-    const fetchForIdentifier = (identifier: string, i: number) => {
-      if (!attributeNames.length) return Promise.resolve();
-      return client
-        .getGroupAttributes({
+    /** reads a chunk of identifiers at once; values come back in their order */
+    const fetchChunk = (chunk: string[], offset: number) =>
+      client
+        .getBatchGroupAttributes({
           name,
           version,
           attributes: attributeNames as [string, ...string[]],
           attribute_key: attribute_key.name,
-          identifier,
+          identifiers: chunk as [string, ...string[]],
         })
         .then(
-          (attributeValues) => {
-            if (
-              !cancelled &&
-              Object.entries(attributeValues).some(
-                ([prop, val]) => val != null && prop != attribute_key.name,
-              )
-            )
-              setValues((current) => {
-                const updated = [...current];
-                updated[i] = {
-                  attributeKey: attribute_key.name,
-                  identifier,
-                  ...attributeValues,
-                };
-                return updated;
+          (batchValues) => {
+            if (cancelled) return;
+            setValues((current) => {
+              const updated = [...current];
+              let changed = false;
+              chunk.forEach((identifier, j) => {
+                const attributeValues = Object.fromEntries(
+                  Object.entries(batchValues).map(([prop, perIdentifier]) => [
+                    prop,
+                    perIdentifier[j],
+                  ]),
+                );
+                if (
+                  Object.entries(attributeValues).some(
+                    ([prop, val]) => val != null && prop != attribute_key.name,
+                  )
+                ) {
+                  updated[offset + j] = {
+                    attributeKey: attribute_key.name,
+                    identifier,
+                    ...attributeValues,
+                  };
+                  changed = true;
+                }
               });
+              return changed ? updated : current;
+            });
           },
           (err) => {
             if (isUnauthorized(err)) {
               unauthorizedClients.current.add(client);
             }
+            if (cancelled) return;
             setValues((current) => {
               const updated = [...current];
-              updated[i] = {
-                attributeKey: attribute_key.name,
-                identifier,
-                error: err,
-              };
+              chunk.forEach((identifier, j) => {
+                updated[offset + j] = {
+                  attributeKey: attribute_key.name,
+                  identifier,
+                  error: err,
+                };
+              });
               return updated;
             });
           },
         );
-    };
 
     const fetchAllIdentifiers = async () => {
-      if (cancelled) return [];
+      if (cancelled || !attributeNames.length) return;
 
-      const batchSize = 10;
-      const results = [];
-
-      for (let i = 0; i < ids.length; i += batchSize) {
+      // each request with a Console login costs the server an authz check
+      for (let i = 0; i < ids.length; i += MAX_IDENTIFIERS_PER_READ) {
         if (cancelled) break;
 
         if (unauthorizedClients.current.has(client)) {
           break;
         }
 
-        const batch = ids.slice(i, i + batchSize);
-        const batchResults = await Promise.all(
-          batch.map((id, idx) => fetchForIdentifier(id, i + idx)),
-        );
-        results.push(...batchResults);
+        await fetchChunk(ids.slice(i, i + MAX_IDENTIFIERS_PER_READ), i);
       }
-
-      return results;
     };
 
     let timeout = setTimeout(() => {
