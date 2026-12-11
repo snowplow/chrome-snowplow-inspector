@@ -144,7 +144,6 @@ export const AttributeGroupData: FunctionComponent<{
                     perIdentifier[j],
                   ]),
                 );
-                // as before, a row with no values keeps what it showed
                 if (
                   Object.entries(attributeValues).some(
                     ([prop, val]) => val != null && prop != attribute_key.name,
@@ -183,8 +182,7 @@ export const AttributeGroupData: FunctionComponent<{
     const fetchAllIdentifiers = async () => {
       if (cancelled || !attributeNames.length) return;
 
-      // one request per group per chunk, rather than one per identifier: each
-      // request with a Console login costs the server an authz check
+      // each request with a Console login costs the server an authz check
       for (let i = 0; i < ids.length; i += MAX_IDENTIFIERS_PER_READ) {
         if (cancelled) break;
 
