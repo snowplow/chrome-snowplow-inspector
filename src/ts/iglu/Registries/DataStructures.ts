@@ -7,6 +7,34 @@ const INSIGHTS_API_ENDPOINT = "https://console.snowplowanalytics.com/";
 
 const REQUEST_TIMEOUT_MS = 5000;
 
+/**
+ * How many org catalogues may download and parse at once, across every walk.
+ * Each walk parses the org's whole DEV catalogue on the panel's thread, so
+ * walking every org of a multi-org login together froze the panel.
+ */
+export const MAX_CONCURRENT_WALKS = 2;
+
+/** longest a walk may hold its slot, from auth to the parsed catalogue */
+export const WALK_TIMEOUT_MS = 15000;
+
+let activeWalks = 0;
+const queuedWalks: (() => void)[] = [];
+
+const acquireWalkSlot = (): Promise<void> => {
+  if (activeWalks < MAX_CONCURRENT_WALKS) {
+    activeWalks++;
+    return Promise.resolve();
+  }
+  return new Promise((start) => queuedWalks.push(start));
+};
+
+const releaseWalkSlot = () => {
+  // hand the slot straight to the next walk, so no new caller can take it first
+  const next = queuedWalks.shift();
+  if (next) next();
+  else activeWalks--;
+};
+
 type InsightsAuthResponse = {
   accessToken: string;
 };
@@ -78,10 +106,16 @@ export class DataStructuresRegistry extends Registry {
     this.useOAuth = spec["useOAuth"];
   }
 
-  private fetch(apiPath: string): ReturnType<typeof fetch> {
+  /** `signal` can abort the request at any point, including the body read */
+  private fetch(
+    apiPath: string,
+    signal?: AbortSignal,
+  ): ReturnType<typeof fetch> {
     return this.auth().then((headers) => {
       const ac = new AbortController();
       const id = setTimeout(ac.abort.bind(ac), REQUEST_TIMEOUT_MS);
+      if (signal?.aborted) ac.abort();
+      else signal?.addEventListener("abort", () => ac.abort(), { once: true });
 
       const opts: Partial<RequestInit> = {
         headers,
@@ -232,8 +266,27 @@ export class DataStructuresRegistry extends Registry {
   }
 
   _walk() {
+    return acquireWalkSlot()
+      .then(() => {
+        // a walk that stalls in auth or while reading the body would hold its
+        // slot forever and queue every other org behind it, so give up on it
+        const walk = new AbortController();
+        const stalled = setTimeout(() => walk.abort(), WALK_TIMEOUT_MS);
+        const timedOut = new Promise<never>((_, reject) =>
+          walk.signal.addEventListener("abort", () => reject("WALK_TIMEOUT")),
+        );
+
+        return Promise.race([this.fetchCatalog(walk.signal), timedOut]).finally(
+          () => clearTimeout(stalled),
+        );
+      })
+      .finally(releaseWalkSlot);
+  }
+
+  private fetchCatalog(signal: AbortSignal) {
     return this.fetch(
       "api/msc/v1/organizations/data-structures/v1/schemas/versions?env=DEV",
+      signal,
     )
       .then(
         (r) => r.json(),

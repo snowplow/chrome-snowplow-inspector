@@ -135,7 +135,8 @@ const LabelType: FunctionComponent<{ val: unknown }> = ({ val }) => (
 );
 
 type ValidityState = {
-  validity: "Unrecognised" | "Valid" | "Invalid";
+  /** "Loading" until the resolver answers, which waits for org catalogues */
+  validity: "Loading" | "Unrecognised" | "Valid" | "Invalid";
   errorText?: string;
   schema?: IgluSchema;
   registryName?: string;
@@ -197,7 +198,7 @@ const Tabs = <T extends Record<string, () => VNode>>({
   );
 };
 
-const SDJValue: FunctionComponent<BeaconValueAttrs> = ({
+export const SDJValue: FunctionComponent<BeaconValueAttrs> = ({
   obj,
   resolver,
   setModal,
@@ -205,12 +206,13 @@ const SDJValue: FunctionComponent<BeaconValueAttrs> = ({
   if (!isSDJ(obj)) return null;
 
   const [schemaValidity, setSchemaValidity] = useState<ValidityState>({
-    validity: "Unrecognised",
+    validity: "Loading",
   });
 
   useEffect(() => {
     const schema = IgluSchema.fromUri(obj.schema as IgluUri);
     if (schema) {
+      setSchemaValidity({ validity: "Loading" });
       resolver
         .resolve(schema)
         .then<ValidityState, ValidityState>(
@@ -314,7 +316,9 @@ const SDJValue: FunctionComponent<BeaconValueAttrs> = ({
           >
             {registryName
               ? `${validity === "Valid" ? "✔️" : "❌"} ${registryName}`
-              : validity}
+              : validity === "Loading"
+                ? "Loading…"
+                : validity}
           </span>
         </span>
         <LabelType val={obj.data} />

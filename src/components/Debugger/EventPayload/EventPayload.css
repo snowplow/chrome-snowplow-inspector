@@ -97,6 +97,13 @@ details.iglu {
     }
   }
 
+  &.iglu--loading {
+    .iglu__validation {
+      color: var(--muted-foreground);
+      background-color: var(--muted);
+    }
+  }
+
   &.iglu--unrecognised {
     .iglu__validation {
       color: var(--information-foreground);
