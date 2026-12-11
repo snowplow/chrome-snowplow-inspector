@@ -23,6 +23,17 @@ export class IgluRegistry extends Registry {
     },
   };
 
+  // Previously merged into opts (and persisted) from GET /api/meta/server,
+  // which the extension no longer calls; drop any stored values.
+  override obsoleteOptions = [
+    "version",
+    "authInfo",
+    "database",
+    "schemaCount",
+    "debug",
+    "patchesAllowed",
+  ];
+
   private readonly cache: Map<IgluUri, ResolvedIgluSchema> = new Map();
   private readonly base: URL;
   private readonly apiKey?: string;
@@ -98,15 +109,9 @@ export class IgluRegistry extends Registry {
           ? this.fetch("api/meta/health/db").then((resp) => resp.text())
           : Promise.reject("REGISTRY_ERROR"),
       )
-      .then((text) =>
-        text === "OK"
-          ? this.fetch("api/meta/server").then((resp) => resp.json())
-          : Promise.reject("REGISTRY_DB_ERROR"),
+      .then<RegistryStatus>((text) =>
+        text === "OK" ? "OK" : Promise.reject("REGISTRY_DB_ERROR"),
       )
-      .then<RegistryStatus>((json) => {
-        Object.assign(this.opts, json);
-        return "OK";
-      })
       .catch((reason) => {
         this.opts["statusReason"] = reason;
         this.lastStatus = "UNHEALTHY";
